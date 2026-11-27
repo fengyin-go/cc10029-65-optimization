@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 动作附带的业务数据，例如补录参考人数、挂起等待原因
+    values: dict[str, Any] = Field(default_factory=dict)

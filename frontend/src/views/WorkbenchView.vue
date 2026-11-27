@@ -75,12 +75,33 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="isCreateRequired(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
           <button class="btn primary" data-testid="submit-create" type="submit" :disabled="creating">
             {{ creating ? '提交中…' : '确认登记' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="actionForm" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitActionForm">
+        <h3>{{ actionForm.action }} · {{ meta.entity }} #{{ actionForm.rowId }}</h3>
+        <p v-if="actionFormHint" class="page-desc">{{ actionFormHint }}</p>
+        <label v-for="item in actionForm.fields" :key="item.field" class="create-field">
+          <span>{{ item.label }}</span>
+          <input
+            v-model="actionForm.values[item.field]"
+            :data-testid="`action-value-${item.field}`"
+            :required="item.required"
+          />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="actionForm = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit" :disabled="acting">
+            {{ acting ? '提交中…' : '确认执行' }}
           </button>
         </div>
       </form>
@@ -103,7 +124,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { ActionValueField, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -114,13 +135,33 @@ const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
+const acting = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+type ActionForm = {
+  action: string
+  rowId: number
+  fields: ActionValueField[]
+  values: Record<string, string>
+}
+const actionForm = ref<ActionForm | null>(null)
+const actionFormHint = computed(() => {
+  if (!actionForm.value) return ''
+  if (actionForm.value.action === '等待补录人数') {
+    return '参考人数暂缺，填写暂无原因后挂起；人数补录后再走补审。'
+  }
+  if (actionForm.value.action === '补录人数') {
+    return '补录中断后可凭同一人数材料编号重试，同一份材料只产生一次有效补审。'
+  }
+  return ''
+})
+
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
   {
     label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === meta.statuses[meta.statuses.length - 1]).length,
+    value: rows.value.filter((row) => String(row.status) === meta.statuses[meta.statuses.length - 1]).length,
   },
 ])
 const statusSummary = computed(() =>
@@ -129,6 +170,12 @@ const statusSummary = computed(() =>
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+// 试卷分析允许参考人数暂缺、先登记后补录，登记时不强制该字段
+function isCreateRequired(field: string): boolean {
+  if (meta.key === 'exam_analysis' && field === '参考人数') return false
+  return true
+}
 
 function resetFilters() {
   filters.value = {}
@@ -167,8 +214,35 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  const valueFields = meta.actionValueFields?.[action]
+  if (valueFields && valueFields.length) {
+    actionForm.value = {
+      action,
+      rowId: Number(row.id),
+      fields: valueFields,
+      values: Object.fromEntries(valueFields.map((item) => [item.field, ''])),
+    }
+    return
+  }
+  await dispatchAction(action, Number(row.id), {})
+}
+
+async function submitActionForm() {
+  if (!actionForm.value) return
+  acting.value = true
+  errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const { action, rowId, values } = actionForm.value
+    await dispatchAction(action, rowId, values)
+    actionForm.value = null
+  } finally {
+    acting.value = false
+  }
+}
+
+async function dispatchAction(action: string, id: number, values: Record<string, string>) {
+  try {
+    const result = await applyAction(meta.key, id, action, values)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {

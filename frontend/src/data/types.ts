@@ -8,6 +8,12 @@ export type EntryRow = {
   [field: string]: string | number | boolean
 }
 
+export type ActionValueField = {
+  field: string
+  label: string
+  required: boolean
+}
+
 export type ModuleMeta = {
   key: string
   name: string
@@ -18,6 +24,7 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   metrics: string[]
+  actionValueFields?: Record<string, ActionValueField[]>
 }
 
 export type PageResult = {
